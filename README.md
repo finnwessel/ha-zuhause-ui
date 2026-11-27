@@ -45,9 +45,25 @@ Flächen werden nie mit Verläufen gefüllt, sondern getönt: `color-mix(in srgb
 | `custom:fridge-status-card` | Kühlschrank (Tür, Temperatur, Zonen, Modi) |
 | `custom:geschirrspueler-card` | Home-Connect-Geschirrspüler |
 | `custom:beamer-card` | Beamer über Media Bridge |
+| `custom:musik-card` | Music Assistant: großes Cover, Steuerung, Lautstärke, Favoriten (Playlists, Sender, Alben, Künstler) und Räume inkl. „Hierher holen“ – für Wand-Screens im Querformat (z. B. Echo Show mit TECHO5) und gestapelt fürs Handy |
 | `custom:automation-status-card` | Automation an/aus mit Schlummern |
 
 Außerdem passt das Modul die Balkenfarben der [Flower Card](https://github.com/Olen/lovelace-flower-card) an die Status-Tokens an.
+
+## Musik-Karte
+
+```yaml
+type: custom:musik-card
+entity: media_player.kitchen_music        # Player dieses Screens („hier“)
+mass_entry: <config_entry_id von Music Assistant>
+here_name: Küche
+players:                                   # weitere Räume; Antippen = diesen Raum steuern
+  - { entity: media_player.living_room_music, name: Wohnzimmer, icon: mdi:sofa }
+  - { entity: media_player.apartment_music, name: Überall, icon: mdi:home-sound-out }
+tabs: [playlist, radio, album, artist]     # optional
+```
+
+Die Bibliothek zeigt die Music-Assistant-Favoriten (♥) des gewählten Reiters.
 
 ## Verlauf (Bottom-Sheet)
 
