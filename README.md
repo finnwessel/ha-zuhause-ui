@@ -45,6 +45,8 @@ Flächen werden nie mit Verläufen gefüllt, sondern getönt: `color-mix(in srgb
 | `custom:fridge-status-card` | Kühlschrank (Tür, Temperatur, Zonen, Modi) |
 | `custom:geschirrspueler-card` | Home-Connect-Geschirrspüler |
 | `custom:beamer-card` | Beamer über Media Bridge |
+| `custom:screen-start-card` | Startseite für Wand-Screens (960×480): Uhr, Datum, Wetter und vier große Kacheln (Licht, Timer, Musik, Gerät) |
+| `custom:koch-timer-card` | Timer eines TECHO5-Geräts (Echo Show) groß: Restzeit, +1 Min, Pause/Weiter, Stopp, Schnellstart |
 | `custom:musik-card` | Music Assistant: großes Cover, Steuerung, Lautstärke, Favoriten (Playlists, Sender, Alben, Künstler) und Räume inkl. „Hierher holen“ – für Wand-Screens im Querformat (z. B. Echo Show mit TECHO5) und gestapelt fürs Handy |
 | `custom:automation-status-card` | Automation an/aus mit Schlummern |
 
@@ -61,6 +63,8 @@ players:                                   # weitere Räume; Antippen = diesen R
   - { entity: media_player.living_room_music, name: Wohnzimmer, icon: mdi:sofa }
   - { entity: media_player.apartment_music, name: Überall, icon: mdi:home-sound-out }
 tabs: [playlist, radio, album, artist]     # optional
+layout: auto                               # cover (Standard) | wand | ambient | auto (läuft → ambient, sonst wand)
+home_path: /kueche-show/start              # optional: Start-Knopf
 ```
 
 Die Bibliothek zeigt die Music-Assistant-Favoriten (♥) des gewählten Reiters.

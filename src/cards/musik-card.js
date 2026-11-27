@@ -121,6 +121,140 @@ class MusikCard extends HTMLElement {
     if (this._hass) this.hass = this._hass;
   }
 
+  /* ---------- Layouts: cover (Standard), wand, ambient, auto ---------- */
+  _mode(media) {
+    const l = this._config.layout || "cover";
+    if (l !== "auto") return l;
+    if (media && !this._wasMedia) this._view = null; // neue Wiedergabe → wieder Ambient
+    this._wasMedia = media;
+    return this._view || (media ? "ambient" : "wand");
+  }
+
+  _renderScreen(mode, x) {
+    const c = this._config;
+    const { t, a, st, has, media, pic, vol, lib, rooms, elsewhere, here } = x;
+    const icon = (d, size = 24, fill = false) =>
+      `<svg width="${size}" height="${size}" viewBox="0 0 24 24" ${fill ? 'fill="currentColor"' : 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"'} aria-hidden="true">${d}</svg>`;
+    const I = {
+      play: '<path d="M7 5l12 7-12 7z"/>',
+      pause: '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>',
+      prev: '<path d="M18 6l-9 6 9 6zM6 6v12"/>', next: '<path d="M6 6l9 6-9 6zM18 6v12"/>',
+      home: '<path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/>', grid: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
+      down: '<path d="M12 4v12M6 12l6 6 6-6"/>',
+    };
+    const playing = st === "playing";
+    const homeBtn = c.home_path ? `<button class="nav" data-act="home" aria-label="Start">${icon(I.home, 26)}</button>` : "";
+    const fetchBtn = !media && elsewhere.length
+      ? `<button class="pill" data-act="fetch" data-from="${elsewhere[0]}">${icon(I.down, 18)}${ZH.esc(this._name(elsewhere[0]))} hierher holen</button>`
+      : t !== here && media ? `<button class="pill" data-act="fetch" data-from="${t}">${icon(I.down, 18)}Hierher holen</button>` : "";
+    const roomChips = rooms.length > 1 ? rooms.map((r) => `<button class="chip${r.entity === t ? " on" : ""}" data-act="room" data-entity="${r.entity}">${
+      this._st(r.entity) && this._st(r.entity).state === "playing" ? '<i class="dot"></i>' : ""}${ZH.esc(r.name || this._name(r.entity))}</button>`).join("") : "";
+    const tabs = c.tabs.filter((k) => MSC_TABS[k]).map((k) =>
+      `<button class="chip${k === this._tab ? " on" : ""}" data-act="tab" data-tab="${k}">${MSC_TABS[k].label}</button>`).join("");
+    const tiles = !lib || !lib.items ? '<div class="empty">Lädt …</div>'
+      : !lib.items.length ? `<div class="empty">Keine Favoriten in „${MSC_TABS[this._tab].label}“ – in Music Assistant mit ♥ markieren.</div>`
+      : lib.items.map((i, n) => `<button class="tile${this._busy === i.uri ? " busy" : ""}${media && a.media_title === i.name ? " on" : ""}" data-act="play" data-n="${n}">
+          ${i.image ? `<img src="${ZH.esc(i.image)}" alt="" loading="lazy">` : ""}
+          <span class="lbl"><b>${ZH.esc(i.name)}</b><small>${MSC_TABS[i.type] ? MSC_TABS[i.type].label.replace(/s$|en$/, "") : ""}</small></span></button>`).join("");
+
+    const css = `
+      :host { --acc: ${MSC_ACC}; }
+      ha-card { overflow: hidden; height: 100%; min-height: 440px; box-sizing: border-box; position: relative; font-family: inherit; }
+      button { all: unset; cursor: pointer; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+      button[disabled] { opacity: .3; cursor: default; }
+      button:active { transform: scale(.96); }
+      .chip { flex: none; height: 44px; padding: 0 18px; border-radius: 22px; display: inline-flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 500;
+              color: var(--secondary-text-color); background: var(--secondary-background-color, rgba(127,127,127,.14)); }
+      .chip.on { color: var(--primary-text-color); font-weight: 650; background: ${MSC_TINT(MSC_ACC, 30)}; }
+      .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--acc); animation: p 1.6s ease-in-out infinite; }
+      @keyframes p { 50% { opacity: .3; } }
+      .nav { width: 48px; height: 48px; border-radius: 24px; display: grid; place-items: center; color: var(--secondary-text-color);
+             background: var(--secondary-background-color, rgba(127,127,127,.14)); flex: none; }
+      .pill { height: 44px; padding: 0 16px; border-radius: 22px; display: inline-flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 650; background: ${MSC_TINT(MSC_ACC, 30)}; }
+      .row { display: flex; align-items: center; gap: 8px; overflow-x: auto; scrollbar-width: none; }
+      .row::-webkit-scrollbar, .strip::-webkit-scrollbar { display: none; }`;
+
+    let body;
+    if (mode === "wand") {
+      body = `
+      <style>${css}
+        .w { height: 100%; box-sizing: border-box; padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; }
+        .strip { flex: 1; min-height: 0; display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, minmax(0, 1fr));
+                 grid-auto-columns: calc((100% - 36px) / 4); gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
+        .tile { position: relative; border-radius: 18px; overflow: hidden; scroll-snap-align: start; background: ${MSC_TINT(MSC_ACC, 14)}; display: flex; align-items: flex-end; }
+        .tile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+        .tile .lbl { position: relative; width: 100%; padding: 28px 14px 12px; display: flex; flex-direction: column; gap: 2px;
+                     background: linear-gradient(transparent, rgba(0,0,0,.72)); color: #fff; }
+        .tile b { font-size: 17px; font-weight: 700; line-height: 1.2; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        .tile small { font-size: 13px; opacity: .8; }
+        .tile.on { box-shadow: inset 0 0 0 3px var(--acc); }
+        .tile.busy::after { content: ""; position: absolute; inset: 0; background: rgba(0,0,0,.45); }
+        .empty { grid-row: 1 / -1; font-size: 15px; color: var(--secondary-text-color); padding: 30px 4px; }
+        .now { flex: none; height: 84px; border-radius: 18px; background: var(--secondary-background-color, rgba(127,127,127,.14)); display: flex; align-items: center; gap: 12px; padding: 0 12px; }
+        .now .art { width: 60px; height: 60px; border-radius: 12px; flex: none; background: ${MSC_TINT(MSC_ACC, 24)}; overflow: hidden; }
+        .now .art img { width: 100%; height: 100%; object-fit: cover; }
+        .now .txt { flex: 1; min-width: 0; text-align: left; }
+        .now b { display: block; font-size: 17px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .now small { font-size: 14px; color: var(--secondary-text-color); }
+        .rb { width: 56px; height: 56px; border-radius: 28px; display: grid; place-items: center; background: var(--card-background-color); font-size: 26px; font-weight: 600; flex: none; }
+        .rb.main { width: 64px; height: 64px; border-radius: 32px; background: var(--acc); color: var(--card-background-color); }
+        .vv { width: 34px; text-align: center; font-size: 16px; font-weight: 650; flex: none; }
+      </style>
+      <ha-card><div class="w">
+        <div class="row">${homeBtn}${tabs}<span style="flex:1"></span>${fetchBtn || roomChips}</div>
+        <div class="strip" data-tab="${this._tab}">${tiles}</div>
+        <div class="now">
+          <button class="txt" data-act="view" data-view="ambient" style="display:flex;align-items:center;gap:12px;flex:1;min-width:0">
+            <span class="art">${pic ? `<img src="${pic}" alt="">` : ""}</span>
+            <span style="min-width:0"><b>${media ? ZH.esc(a.media_title) : "Nichts läuft"}</b><small>${media ? ZH.esc(a.media_artist || "") : "Tippe oben auf einen Favoriten"}</small></span>
+          </button>
+          ${media ? `<button class="rb" data-act="vol" data-d="-0.05" aria-label="Leiser">−</button><span class="vv">${vol}</span><button class="rb" data-act="vol" data-d="0.05" aria-label="Lauter">+</button>
+          <button class="rb" data-act="next" aria-label="Weiter"${has(MSC_F.NEXT) ? "" : " disabled"}>${icon(I.next)}</button>
+          <button class="rb main" data-act="playpause" aria-label="${playing ? "Pause" : "Abspielen"}">${icon(playing ? I.pause : I.play, 30, true)}</button>` : ""}
+        </div>
+      </div></ha-card>`;
+    } else {
+      body = `
+      <style>${css}
+        .a { position: relative; height: 100%; box-sizing: border-box; padding: 20px 28px 0; display: flex; flex-direction: column; gap: 10px; overflow: hidden;
+             background: ${MSC_TINT(MSC_ACC, 12)}; }
+        .bg { position: absolute; inset: -60px; background-size: cover; background-position: center; filter: blur(50px) saturate(1.3) brightness(.55); opacity: .9; }
+        .a > *:not(.bg) { position: relative; }
+        .mid { flex: 1; display: flex; align-items: center; gap: 32px; min-height: 0; }
+        .art { width: 180px; height: 180px; border-radius: 20px; overflow: hidden; flex: none; background: ${MSC_TINT(MSC_ACC, 24)}; box-shadow: 0 12px 32px rgba(0,0,0,.4); }
+        .art img { width: 100%; height: 100%; object-fit: cover; }
+        .ttl { font-size: 46px; font-weight: 800; line-height: 1.05; letter-spacing: -.02em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        .sub { font-size: 22px; margin-top: 10px; opacity: .8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .ctl { display: flex; align-items: center; justify-content: center; gap: 44px; padding: 0 0 4px; }
+        .big { width: 88px; height: 88px; border-radius: 44px; display: grid; place-items: center; background: rgba(255,255,255,.14); }
+        .big.main { width: 108px; height: 108px; border-radius: 54px; background: #fff; color: #111; }
+        .vol { display: flex; align-items: center; gap: 14px; height: 56px; }
+        .vol input { flex: 1; -webkit-appearance: none; appearance: none; height: 44px; background: transparent; margin: 0; }
+        .vol input::-webkit-slider-runnable-track { height: 10px; border-radius: 5px; background: linear-gradient(to right, var(--acc) var(--v), rgba(255,255,255,.18) var(--v)); }
+        .vol input::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 28px; border-radius: 50%; margin-top: -9px; background: #fff; }
+        .vol .val { width: 34px; text-align: right; font-size: 16px; font-weight: 650; }
+      </style>
+      <ha-card><div class="a">
+        ${pic ? `<div class="bg" style="background-image:url('${pic}')"></div>` : ""}
+        <div class="row">${homeBtn}${roomChips}<span style="flex:1"></span>${fetchBtn}
+          <button class="pill" data-act="view" data-view="wand">${icon(I.grid, 18)}Bibliothek</button></div>
+        <div class="mid">
+          <div class="art">${pic ? `<img src="${pic}" alt="">` : ""}</div>
+          <div style="min-width:0"><div class="ttl">${media ? ZH.esc(a.media_title) : "Nichts läuft"}</div>
+            <div class="sub">${media ? ZH.esc([a.media_artist, a.media_album_name].filter(Boolean).join(" · ")) : "Öffne die Bibliothek und wähle etwas aus"}</div></div>
+        </div>
+        ${media ? `<div class="ctl">
+          <button class="big" data-act="prev" aria-label="Zurück"${has(MSC_F.PREVIOUS) ? "" : " disabled"}>${icon(I.prev, 36)}</button>
+          <button class="big main" data-act="playpause" aria-label="${playing ? "Pause" : "Abspielen"}">${icon(playing ? I.pause : I.play, 46, true)}</button>
+          <button class="big" data-act="next" aria-label="Weiter"${has(MSC_F.NEXT) ? "" : " disabled"}>${icon(I.next, 36)}</button>
+        </div>` : ""}
+        ${st !== "unavailable" ? `<div class="vol"><input type="range" min="0" max="100" step="1" value="${vol}" style="--v:${vol}%" aria-label="Lautstärke"><span class="val">${vol}</span></div>` : ""}
+      </div></ha-card>`;
+    }
+    this.shadowRoot.innerHTML = body;
+    this._bind(t);
+  }
+
   /* ---------- Darstellung ---------- */
   _render() {
     if (!this._hass || !this._config) return;
@@ -142,6 +276,7 @@ class MusikCard extends HTMLElement {
     const lib = MSC_LIB.get(`${c.mass_entry}|${this._tab}`);
     const old = this.shadowRoot.querySelector(".strip");
     const keepScroll = old && old.dataset.tab === this._tab ? old.scrollLeft : 0;
+    this._keepScroll = keepScroll;
 
     const btn = (act, icon, cls = "", dis = false, extra = "") =>
       `<button class="cb ${cls}" data-act="${act}"${dis ? " disabled" : ""}${extra}><ha-icon icon="${icon}"></ha-icon></button>`;
@@ -149,6 +284,12 @@ class MusikCard extends HTMLElement {
 
     const rooms = [{ entity: here, name: c.here_name || this._name(here), icon: c.here_icon || "mdi:map-marker" },
       ...c.players.filter((x) => x.entity !== here)];
+
+    const mode = this._mode(media);
+    if (mode !== "cover") {
+      this._renderScreen(mode, { c, t, here, a, st, has, media, pic, vol, muted, p, elsewhere, lib, keepScroll, rooms });
+      return;
+    }
 
     this.shadowRoot.innerHTML = `
       <style>
@@ -284,16 +425,21 @@ class MusikCard extends HTMLElement {
         </div>
       </ha-card>`;
 
+    this._bind(t);
+  }
+
+  _bind(t) {
+    const h = this._hass;
     const r = this.shadowRoot;
     r.querySelectorAll("[data-act]").forEach((el) => el.addEventListener("click", (ev) => this._click(el, ev)));
     const strip = r.querySelector(".strip");
-    if (strip && keepScroll) strip.scrollLeft = keepScroll;
+    if (strip && this._keepScroll) strip.scrollLeft = this._keepScroll;
     const range = r.querySelector(".vol input");
     if (range) {
       const val = r.querySelector(".vol .val");
       range.addEventListener("pointerdown", () => { this._dragging = true; });
       range.addEventListener("pointerup", () => setTimeout(() => { this._dragging = false; }, 300));
-      range.addEventListener("input", () => { range.style.setProperty("--v", `${range.value}%`); val.textContent = range.value; });
+      range.addEventListener("input", () => { range.style.setProperty("--v", `${range.value}%`); if (val) val.textContent = range.value; });
       range.addEventListener("change", () => {
         this._dragging = false;
         h.callService("media_player", "volume_set", { entity_id: t, volume_level: range.value / 100 });
@@ -315,6 +461,13 @@ class MusikCard extends HTMLElement {
       case "shuffle": call("shuffle_set", { shuffle: !a.shuffle }); break;
       case "repeat": call("repeat_set", { repeat: MSC_REPEAT[a.repeat || "off"] || "off" }); break;
       case "mute": call("volume_mute", { is_volume_muted: !a.is_volume_muted }); break;
+      case "view": this._view = el.dataset.view; this._sig = null; this._render(); break;
+      case "home": if (this._config.home_path) ZH.navigate(this._config.home_path); break;
+      case "vol": {
+        const v = Math.max(0, Math.min(1, Math.round(((a.volume_level || 0) + Number(el.dataset.d)) * 100) / 100));
+        call("volume_set", { volume_level: v });
+        break;
+      }
       case "tab":
         this._tab = el.dataset.tab;
         this._loadLib(this._tab);

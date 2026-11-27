@@ -1,11 +1,11 @@
-/*! Zuhause UI 1.4.0 – eigene Lovelace-Karten & Styleguide-Tokens · MIT */
+/*! Zuhause UI 1.5.0 – eigene Lovelace-Karten & Styleguide-Tokens · MIT */
 /* zuhause-ui – gemeinsamer Baukasten für ein mobiles Home-Assistant-Dashboard
  * Tokens (Styleguide), Hilfsfunktionen, zh-button, zh-tabs, raum-kachel-card,
  * Verlaufsansicht (Bottom-Sheet) und Farbangleich für die Flower Card.
  * Farben nur als Rollen bzw. HA-Farbnamen, nie als Hex-Wert.
  */
 const ZH = (window.ZH = window.ZH || {});
-ZH.version = "1.4.0";
+ZH.version = "1.5.0";
 
 /* ---------- Tokens ----------
  * Fallback-Werte. Ein Theme (themes/zuhause.yaml) setzt dieselben Variablen
@@ -2315,6 +2315,189 @@ if (!customElements.get("geschirrspueler-card")) {
 
 }
 
+/* ── koch-timer-card.js ── */
+{
+/* koch-timer-card – Küchentimer auf einem TECHO5-Gerät (Echo Show) groß anzeigen und steuern
+ * Liest die Timer des Geräts per esphome.<node>_alarms_list, zählt dazwischen selbst herunter und
+ * steuert mit timer_start / timer_add / timer_pause / timer_resume / timer_cancel. Die Timer klingeln
+ * am Gerät selbst. Rolle „Wärme“ = --zh-warm (deep-orange).
+ *
+ * type: custom:koch-timer-card
+ * node: k_che                       # ESPHome-Knoten des Geräts (Aktionen heißen esphome.<node>_timer_start …)
+ * stop_button: button.kuche_stop_alarm_or_timer   # optional: Klingeln am Gerät beenden
+ * home_path: /kueche-show/start     # optional: Start-Knopf
+ * presets:                          # optional
+ *   - { label: Eier, duration: 8 }  # Minuten
+ */
+const KTC_ACC = "var(--zh-warm, var(--deep-orange-color))";
+const KTC_TINT = (c, p) => `color-mix(in srgb, ${c} ${p}%, var(--card-background-color))`;
+
+class KochTimerCard extends HTMLElement {
+  setConfig(config) {
+    if (!config.node) throw new Error("node fehlt (ESPHome-Knoten, z. B. k_che)");
+    this._config = {
+      presets: [{ label: "3 Min", duration: 3 }, { label: "5 Min", duration: 5 }, { label: "10 Min", duration: 10 },
+        { label: "20 Min", duration: 20 }, { label: "Eier", duration: 8 }],
+      ...config,
+    };
+    this._timers = null;
+    if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+  }
+  getCardSize() { return 8; }
+  getGridOptions() { return { columns: 12, rows: "auto" }; }
+
+  connectedCallback() {
+    clearInterval(this._poll); clearInterval(this._tick);
+    this._poll = setInterval(() => this._load(), 4000);
+    this._tick = setInterval(() => this._count(), 1000);
+    this._load();
+  }
+  disconnectedCallback() { clearInterval(this._poll); clearInterval(this._tick); }
+
+  set hass(hass) {
+    const first = !this._hass;
+    this._hass = hass;
+    if (first) { this._load(); this._render(); }
+  }
+
+  _svc(name, data = {}, response = false) {
+    return this._hass.callWS({ type: "call_service", domain: "esphome", service: `${this._config.node}_${name}`, service_data: data,
+      return_response: response });
+  }
+
+  async _load() {
+    if (!this._hass || this._loading) return;
+    this._loading = true;
+    try {
+      const r = await this._svc("alarms_list", {}, true);
+      const resp = r && r.response || {};
+      this._ringing = resp.ringing && resp.ringing.kind === "timer" ? resp.ringing : null;
+      this._timers = (resp.timers || []).filter((t) => !t.silent).map((t) => ({ ...t, at: Date.now() }));
+      this._err = null;
+    } catch (e) {
+      this._err = "Timer des Geräts nicht erreichbar";
+    }
+    this._loading = false;
+    const sig = JSON.stringify([this._err, this._ringing && this._ringing.label, (this._timers || []).map((t) => [t.id, t.label, t.running, t.total_seconds, Math.round(t.left_seconds / 5)])]);
+    if (sig !== this._lastSig) { this._lastSig = sig; this._render(); }
+  }
+
+  _left(t) { return Math.max(0, t.running ? t.left_seconds - (Date.now() - t.at) / 1000 : t.left_seconds); }
+  _fmt(s) {
+    s = Math.ceil(s);
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
+    return h ? `${h}:${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}` : `${m}:${String(x).padStart(2, "0")}`;
+  }
+  _count() {
+    const r = this.shadowRoot;
+    if (!r || !this._timers) return;
+    this._timers.forEach((t) => {
+      const el = r.querySelector(`[data-left="${CSS.escape(t.id)}"]`);
+      const bar = r.querySelector(`[data-bar="${CSS.escape(t.id)}"]`);
+      const left = this._left(t);
+      if (el) el.textContent = this._fmt(left);
+      if (bar && t.total_seconds) bar.style.width = `${100 * left / t.total_seconds}%`;
+    });
+  }
+
+  _render() {
+    if (!this._hass) return;
+    const c = this._config;
+    const ts = (this._timers || []).slice(0, 2);
+    const more = (this._timers || []).length - ts.length;
+    const card = (t, n) => {
+      const hot = n === 0;
+      const left = this._left(t);
+      return `<div class="t${hot ? " hot" : ""}">
+        <div class="hd"><b>${ZH.esc(t.label || "Timer")}</b><span>${t.running ? `von ${this._fmt(t.total_seconds)}` : "pausiert"}</span></div>
+        <div class="num" data-left="${ZH.esc(t.id)}">${this._fmt(left)}</div>
+        <div class="bar"><i data-bar="${ZH.esc(t.id)}" style="width:${t.total_seconds ? 100 * left / t.total_seconds : 0}%"></i></div>
+        <div class="acts">
+          <button data-act="add" data-id="${ZH.esc(t.id)}">+1 Min</button>
+          <button data-act="${t.running ? "pause" : "resume"}" data-id="${ZH.esc(t.id)}">${t.running ? "Pause" : "Weiter"}</button>
+          <button data-act="cancel" data-id="${ZH.esc(t.id)}">Stopp</button>
+        </div></div>`;
+    };
+    this.shadowRoot.innerHTML = `
+      <style>
+        :host { --acc: ${KTC_ACC}; }
+        ha-card { height: 100%; min-height: 440px; box-sizing: border-box; overflow: hidden; }
+        button { all: unset; cursor: pointer; box-sizing: border-box; -webkit-tap-highlight-color: transparent; text-align: center; }
+        button:active { transform: scale(.96); }
+        .w { height: 100%; box-sizing: border-box; padding: 22px; display: flex; flex-direction: column; gap: 14px; }
+        .main { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(${Math.max(1, ts.length)}, minmax(0, 1fr)); gap: 14px; }
+        .t { border-radius: 24px; padding: 20px 22px; display: flex; flex-direction: column; background: var(--secondary-background-color, rgba(127,127,127,.14)); min-width: 0; }
+        .t.hot { background: ${KTC_TINT(KTC_ACC, 24)}; }
+        .hd { display: flex; justify-content: space-between; gap: 10px; font-size: 20px; }
+        .hd b { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .hd span { color: var(--secondary-text-color); font-size: 16px; white-space: nowrap; }
+        .num { margin: auto 0; font-size: ${ts.length > 1 ? 104 : 150}px; font-weight: 800; letter-spacing: -.04em; line-height: 1.05; font-variant-numeric: tabular-nums; }
+        .t.hot .num { color: var(--acc); }
+        .bar { height: 8px; border-radius: 4px; background: rgba(127,127,127,.25); margin-bottom: 16px; overflow: hidden; }
+        .bar i { display: block; height: 100%; border-radius: 4px; background: var(--secondary-text-color); transition: width 1s linear; }
+        .t.hot .bar i { background: var(--acc); }
+        .acts { display: flex; gap: 10px; }
+        .acts button { flex: 1; height: 60px; border-radius: 16px; font-size: 18px; font-weight: 700; background: rgba(127,127,127,.18); line-height: 60px; }
+        .empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--secondary-text-color); font-size: 18px; text-align: center; }
+        .empty b { font-size: 34px; color: var(--primary-text-color); font-weight: 750; }
+        .ring { border-radius: 24px; background: var(--acc); color: #111; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; font-size: 44px; font-weight: 800; }
+        .ring button { height: 72px; padding: 0 40px; border-radius: 36px; background: #111; color: #fff; font-size: 22px; line-height: 72px; }
+        .pre { display: flex; gap: 10px; align-items: center; }
+        .pre button { flex: 1; height: 64px; border-radius: 18px; font-size: 20px; font-weight: 700; background: var(--secondary-background-color, rgba(127,127,127,.14)); line-height: 64px; }
+        .nav { flex: none !important; width: 64px; display: grid; place-items: center; }
+        .nav ha-icon { --mdc-icon-size: 28px; color: var(--secondary-text-color); }
+        .note { font-size: 14px; color: var(--secondary-text-color); }
+      </style>
+      <ha-card><div class="w">
+        ${this._ringing ? `<div class="ring">${ZH.esc(this._ringing.label || "Timer")} ist fertig<button data-act="stop">Stopp</button></div>`
+          : ts.length ? `<div class="main">${ts.map(card).join("")}</div>`
+          : `<div class="empty">${this._err ? `<b>Keine Verbindung</b>${this._err}` : this._timers ? `<b>Kein Timer läuft</b>Unten antippen oder sagen: „Okay Nabu, Timer für 10 Minuten“` : "Lädt …"}</div>`}
+        ${more > 0 ? `<div class="note">+ ${more} weitere${more === 1 ? "r" : ""} Timer</div>` : ""}
+        <div class="pre">
+          ${c.home_path ? `<button class="nav" data-act="home" aria-label="Start"><ha-icon icon="mdi:home-outline"></ha-icon></button>` : ""}
+          ${c.presets.map((p, n) => `<button data-act="start" data-n="${n}">${ZH.esc(p.label)}</button>`).join("")}
+        </div>
+      </div></ha-card>`;
+    this.shadowRoot.querySelectorAll("[data-act]").forEach((el) => el.addEventListener("click", () => this._click(el)));
+  }
+
+  async _click(el) {
+    const id = el.dataset.id;
+    ZH.haptic(this);
+    const after = () => setTimeout(() => this._load(), 300);
+    try {
+      switch (el.dataset.act) {
+        case "start": {
+          const p = this._config.presets[Number(el.dataset.n)];
+          await this._svc("timer_start", { duration: `${p.duration} minutes`, label: p.label.replace(/^\d+ Min$/, "Timer") });
+          break;
+        }
+        case "add": await this._svc("timer_add", { id, duration: "1 minute" }); break;
+        case "pause": await this._svc("timer_pause", { id }); break;
+        case "resume": await this._svc("timer_resume", { id }); break;
+        case "cancel": await this._svc("timer_cancel", { id }); break;
+        case "stop": {
+          if (this._config.stop_button) await this._hass.callService("button", "press", { entity_id: this._config.stop_button });
+          break;
+        }
+        case "home": if (this._config.home_path) ZH.navigate(this._config.home_path); return;
+      }
+    } catch (e) {
+      this._err = (e && e.message) || "Aktion fehlgeschlagen";
+      this._render();
+    }
+    after();
+  }
+}
+
+if (!customElements.get("koch-timer-card")) {
+  customElements.define("koch-timer-card", KochTimerCard);
+  window.customCards = window.customCards || [];
+  window.customCards.push({ type: "koch-timer-card", name: "Koch-Timer", description: "Timer eines TECHO5-Geräts groß anzeigen: Restzeit, +1 Min, Pause, Stopp und Schnellstart" });
+}
+
+}
+
 /* ── musik-card.js ── */
 {
 /* musik-card – Music Assistant: großes Cover, Steuerung, Lautstärke, Bibliothek, Räume
@@ -2440,6 +2623,140 @@ class MusikCard extends HTMLElement {
     if (this._hass) this.hass = this._hass;
   }
 
+  /* ---------- Layouts: cover (Standard), wand, ambient, auto ---------- */
+  _mode(media) {
+    const l = this._config.layout || "cover";
+    if (l !== "auto") return l;
+    if (media && !this._wasMedia) this._view = null; // neue Wiedergabe → wieder Ambient
+    this._wasMedia = media;
+    return this._view || (media ? "ambient" : "wand");
+  }
+
+  _renderScreen(mode, x) {
+    const c = this._config;
+    const { t, a, st, has, media, pic, vol, lib, rooms, elsewhere, here } = x;
+    const icon = (d, size = 24, fill = false) =>
+      `<svg width="${size}" height="${size}" viewBox="0 0 24 24" ${fill ? 'fill="currentColor"' : 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"'} aria-hidden="true">${d}</svg>`;
+    const I = {
+      play: '<path d="M7 5l12 7-12 7z"/>',
+      pause: '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>',
+      prev: '<path d="M18 6l-9 6 9 6zM6 6v12"/>', next: '<path d="M6 6l9 6-9 6zM18 6v12"/>',
+      home: '<path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/>', grid: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
+      down: '<path d="M12 4v12M6 12l6 6 6-6"/>',
+    };
+    const playing = st === "playing";
+    const homeBtn = c.home_path ? `<button class="nav" data-act="home" aria-label="Start">${icon(I.home, 26)}</button>` : "";
+    const fetchBtn = !media && elsewhere.length
+      ? `<button class="pill" data-act="fetch" data-from="${elsewhere[0]}">${icon(I.down, 18)}${ZH.esc(this._name(elsewhere[0]))} hierher holen</button>`
+      : t !== here && media ? `<button class="pill" data-act="fetch" data-from="${t}">${icon(I.down, 18)}Hierher holen</button>` : "";
+    const roomChips = rooms.length > 1 ? rooms.map((r) => `<button class="chip${r.entity === t ? " on" : ""}" data-act="room" data-entity="${r.entity}">${
+      this._st(r.entity) && this._st(r.entity).state === "playing" ? '<i class="dot"></i>' : ""}${ZH.esc(r.name || this._name(r.entity))}</button>`).join("") : "";
+    const tabs = c.tabs.filter((k) => MSC_TABS[k]).map((k) =>
+      `<button class="chip${k === this._tab ? " on" : ""}" data-act="tab" data-tab="${k}">${MSC_TABS[k].label}</button>`).join("");
+    const tiles = !lib || !lib.items ? '<div class="empty">Lädt …</div>'
+      : !lib.items.length ? `<div class="empty">Keine Favoriten in „${MSC_TABS[this._tab].label}“ – in Music Assistant mit ♥ markieren.</div>`
+      : lib.items.map((i, n) => `<button class="tile${this._busy === i.uri ? " busy" : ""}${media && a.media_title === i.name ? " on" : ""}" data-act="play" data-n="${n}">
+          ${i.image ? `<img src="${ZH.esc(i.image)}" alt="" loading="lazy">` : ""}
+          <span class="lbl"><b>${ZH.esc(i.name)}</b><small>${MSC_TABS[i.type] ? MSC_TABS[i.type].label.replace(/s$|en$/, "") : ""}</small></span></button>`).join("");
+
+    const css = `
+      :host { --acc: ${MSC_ACC}; }
+      ha-card { overflow: hidden; height: 100%; min-height: 440px; box-sizing: border-box; position: relative; font-family: inherit; }
+      button { all: unset; cursor: pointer; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+      button[disabled] { opacity: .3; cursor: default; }
+      button:active { transform: scale(.96); }
+      .chip { flex: none; height: 44px; padding: 0 18px; border-radius: 22px; display: inline-flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 500;
+              color: var(--secondary-text-color); background: var(--secondary-background-color, rgba(127,127,127,.14)); }
+      .chip.on { color: var(--primary-text-color); font-weight: 650; background: ${MSC_TINT(MSC_ACC, 30)}; }
+      .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--acc); animation: p 1.6s ease-in-out infinite; }
+      @keyframes p { 50% { opacity: .3; } }
+      .nav { width: 48px; height: 48px; border-radius: 24px; display: grid; place-items: center; color: var(--secondary-text-color);
+             background: var(--secondary-background-color, rgba(127,127,127,.14)); flex: none; }
+      .pill { height: 44px; padding: 0 16px; border-radius: 22px; display: inline-flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 650; background: ${MSC_TINT(MSC_ACC, 30)}; }
+      .row { display: flex; align-items: center; gap: 8px; overflow-x: auto; scrollbar-width: none; }
+      .row::-webkit-scrollbar, .strip::-webkit-scrollbar { display: none; }`;
+
+    let body;
+    if (mode === "wand") {
+      body = `
+      <style>${css}
+        .w { height: 100%; box-sizing: border-box; padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; }
+        .strip { flex: 1; min-height: 0; display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, minmax(0, 1fr));
+                 grid-auto-columns: calc((100% - 36px) / 4); gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
+        .tile { position: relative; border-radius: 18px; overflow: hidden; scroll-snap-align: start; background: ${MSC_TINT(MSC_ACC, 14)}; display: flex; align-items: flex-end; }
+        .tile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+        .tile .lbl { position: relative; width: 100%; padding: 28px 14px 12px; display: flex; flex-direction: column; gap: 2px;
+                     background: linear-gradient(transparent, rgba(0,0,0,.72)); color: #fff; }
+        .tile b { font-size: 17px; font-weight: 700; line-height: 1.2; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        .tile small { font-size: 13px; opacity: .8; }
+        .tile.on { box-shadow: inset 0 0 0 3px var(--acc); }
+        .tile.busy::after { content: ""; position: absolute; inset: 0; background: rgba(0,0,0,.45); }
+        .empty { grid-row: 1 / -1; font-size: 15px; color: var(--secondary-text-color); padding: 30px 4px; }
+        .now { flex: none; height: 84px; border-radius: 18px; background: var(--secondary-background-color, rgba(127,127,127,.14)); display: flex; align-items: center; gap: 12px; padding: 0 12px; }
+        .now .art { width: 60px; height: 60px; border-radius: 12px; flex: none; background: ${MSC_TINT(MSC_ACC, 24)}; overflow: hidden; }
+        .now .art img { width: 100%; height: 100%; object-fit: cover; }
+        .now .txt { flex: 1; min-width: 0; text-align: left; }
+        .now b { display: block; font-size: 17px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .now small { font-size: 14px; color: var(--secondary-text-color); }
+        .rb { width: 56px; height: 56px; border-radius: 28px; display: grid; place-items: center; background: var(--card-background-color); font-size: 26px; font-weight: 600; flex: none; }
+        .rb.main { width: 64px; height: 64px; border-radius: 32px; background: var(--acc); color: var(--card-background-color); }
+        .vv { width: 34px; text-align: center; font-size: 16px; font-weight: 650; flex: none; }
+      </style>
+      <ha-card><div class="w">
+        <div class="row">${homeBtn}${tabs}<span style="flex:1"></span>${fetchBtn || roomChips}</div>
+        <div class="strip" data-tab="${this._tab}">${tiles}</div>
+        <div class="now">
+          <button class="txt" data-act="view" data-view="ambient" style="display:flex;align-items:center;gap:12px;flex:1;min-width:0">
+            <span class="art">${pic ? `<img src="${pic}" alt="">` : ""}</span>
+            <span style="min-width:0"><b>${media ? ZH.esc(a.media_title) : "Nichts läuft"}</b><small>${media ? ZH.esc(a.media_artist || "") : "Tippe oben auf einen Favoriten"}</small></span>
+          </button>
+          ${media ? `<button class="rb" data-act="vol" data-d="-0.05" aria-label="Leiser">−</button><span class="vv">${vol}</span><button class="rb" data-act="vol" data-d="0.05" aria-label="Lauter">+</button>
+          <button class="rb" data-act="next" aria-label="Weiter"${has(MSC_F.NEXT) ? "" : " disabled"}>${icon(I.next)}</button>
+          <button class="rb main" data-act="playpause" aria-label="${playing ? "Pause" : "Abspielen"}">${icon(playing ? I.pause : I.play, 30, true)}</button>` : ""}
+        </div>
+      </div></ha-card>`;
+    } else {
+      body = `
+      <style>${css}
+        .a { position: relative; height: 100%; box-sizing: border-box; padding: 20px 28px 0; display: flex; flex-direction: column; gap: 10px; overflow: hidden;
+             background: ${MSC_TINT(MSC_ACC, 12)}; }
+        .bg { position: absolute; inset: -60px; background-size: cover; background-position: center; filter: blur(50px) saturate(1.3) brightness(.55); opacity: .9; }
+        .a > *:not(.bg) { position: relative; }
+        .mid { flex: 1; display: flex; align-items: center; gap: 32px; min-height: 0; }
+        .art { width: 180px; height: 180px; border-radius: 20px; overflow: hidden; flex: none; background: ${MSC_TINT(MSC_ACC, 24)}; box-shadow: 0 12px 32px rgba(0,0,0,.4); }
+        .art img { width: 100%; height: 100%; object-fit: cover; }
+        .ttl { font-size: 46px; font-weight: 800; line-height: 1.05; letter-spacing: -.02em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        .sub { font-size: 22px; margin-top: 10px; opacity: .8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .ctl { display: flex; align-items: center; justify-content: center; gap: 44px; padding: 0 0 4px; }
+        .big { width: 88px; height: 88px; border-radius: 44px; display: grid; place-items: center; background: rgba(255,255,255,.14); }
+        .big.main { width: 108px; height: 108px; border-radius: 54px; background: #fff; color: #111; }
+        .vol { display: flex; align-items: center; gap: 14px; height: 56px; }
+        .vol input { flex: 1; -webkit-appearance: none; appearance: none; height: 44px; background: transparent; margin: 0; }
+        .vol input::-webkit-slider-runnable-track { height: 10px; border-radius: 5px; background: linear-gradient(to right, var(--acc) var(--v), rgba(255,255,255,.18) var(--v)); }
+        .vol input::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 28px; border-radius: 50%; margin-top: -9px; background: #fff; }
+        .vol .val { width: 34px; text-align: right; font-size: 16px; font-weight: 650; }
+      </style>
+      <ha-card><div class="a">
+        ${pic ? `<div class="bg" style="background-image:url('${pic}')"></div>` : ""}
+        <div class="row">${homeBtn}${roomChips}<span style="flex:1"></span>${fetchBtn}
+          <button class="pill" data-act="view" data-view="wand">${icon(I.grid, 18)}Bibliothek</button></div>
+        <div class="mid">
+          <div class="art">${pic ? `<img src="${pic}" alt="">` : ""}</div>
+          <div style="min-width:0"><div class="ttl">${media ? ZH.esc(a.media_title) : "Nichts läuft"}</div>
+            <div class="sub">${media ? ZH.esc([a.media_artist, a.media_album_name].filter(Boolean).join(" · ")) : "Öffne die Bibliothek und wähle etwas aus"}</div></div>
+        </div>
+        ${media ? `<div class="ctl">
+          <button class="big" data-act="prev" aria-label="Zurück"${has(MSC_F.PREVIOUS) ? "" : " disabled"}>${icon(I.prev, 36)}</button>
+          <button class="big main" data-act="playpause" aria-label="${playing ? "Pause" : "Abspielen"}">${icon(playing ? I.pause : I.play, 46, true)}</button>
+          <button class="big" data-act="next" aria-label="Weiter"${has(MSC_F.NEXT) ? "" : " disabled"}>${icon(I.next, 36)}</button>
+        </div>` : ""}
+        ${st !== "unavailable" ? `<div class="vol"><input type="range" min="0" max="100" step="1" value="${vol}" style="--v:${vol}%" aria-label="Lautstärke"><span class="val">${vol}</span></div>` : ""}
+      </div></ha-card>`;
+    }
+    this.shadowRoot.innerHTML = body;
+    this._bind(t);
+  }
+
   /* ---------- Darstellung ---------- */
   _render() {
     if (!this._hass || !this._config) return;
@@ -2461,6 +2778,7 @@ class MusikCard extends HTMLElement {
     const lib = MSC_LIB.get(`${c.mass_entry}|${this._tab}`);
     const old = this.shadowRoot.querySelector(".strip");
     const keepScroll = old && old.dataset.tab === this._tab ? old.scrollLeft : 0;
+    this._keepScroll = keepScroll;
 
     const btn = (act, icon, cls = "", dis = false, extra = "") =>
       `<button class="cb ${cls}" data-act="${act}"${dis ? " disabled" : ""}${extra}><ha-icon icon="${icon}"></ha-icon></button>`;
@@ -2468,6 +2786,12 @@ class MusikCard extends HTMLElement {
 
     const rooms = [{ entity: here, name: c.here_name || this._name(here), icon: c.here_icon || "mdi:map-marker" },
       ...c.players.filter((x) => x.entity !== here)];
+
+    const mode = this._mode(media);
+    if (mode !== "cover") {
+      this._renderScreen(mode, { c, t, here, a, st, has, media, pic, vol, muted, p, elsewhere, lib, keepScroll, rooms });
+      return;
+    }
 
     this.shadowRoot.innerHTML = `
       <style>
@@ -2603,16 +2927,21 @@ class MusikCard extends HTMLElement {
         </div>
       </ha-card>`;
 
+    this._bind(t);
+  }
+
+  _bind(t) {
+    const h = this._hass;
     const r = this.shadowRoot;
     r.querySelectorAll("[data-act]").forEach((el) => el.addEventListener("click", (ev) => this._click(el, ev)));
     const strip = r.querySelector(".strip");
-    if (strip && keepScroll) strip.scrollLeft = keepScroll;
+    if (strip && this._keepScroll) strip.scrollLeft = this._keepScroll;
     const range = r.querySelector(".vol input");
     if (range) {
       const val = r.querySelector(".vol .val");
       range.addEventListener("pointerdown", () => { this._dragging = true; });
       range.addEventListener("pointerup", () => setTimeout(() => { this._dragging = false; }, 300));
-      range.addEventListener("input", () => { range.style.setProperty("--v", `${range.value}%`); val.textContent = range.value; });
+      range.addEventListener("input", () => { range.style.setProperty("--v", `${range.value}%`); if (val) val.textContent = range.value; });
       range.addEventListener("change", () => {
         this._dragging = false;
         h.callService("media_player", "volume_set", { entity_id: t, volume_level: range.value / 100 });
@@ -2634,6 +2963,13 @@ class MusikCard extends HTMLElement {
       case "shuffle": call("shuffle_set", { shuffle: !a.shuffle }); break;
       case "repeat": call("repeat_set", { repeat: MSC_REPEAT[a.repeat || "off"] || "off" }); break;
       case "mute": call("volume_mute", { is_volume_muted: !a.is_volume_muted }); break;
+      case "view": this._view = el.dataset.view; this._sig = null; this._render(); break;
+      case "home": if (this._config.home_path) ZH.navigate(this._config.home_path); break;
+      case "vol": {
+        const v = Math.max(0, Math.min(1, Math.round(((a.volume_level || 0) + Number(el.dataset.d)) * 100) / 100));
+        call("volume_set", { volume_level: v });
+        break;
+      }
       case "tab":
         this._tab = el.dataset.tab;
         this._loadLib(this._tab);
@@ -3759,6 +4095,209 @@ if (!customElements.get("saugplan-card")) {
   customElements.define("saugplan-card", SaugplanCard);
   window.customCards = window.customCards || [];
   window.customCards.push({ type: "saugplan-card", name: "Saugplan", description: "Warteschlange und Plan pro Raum (Vacuum Planner)" });
+}
+
+}
+
+/* ── screen-start-card.js ── */
+{
+/* screen-start-card – Startseite für Wand-Screens (Echo Show mit TECHO5, 960×480)
+ * Links Uhr, Datum, Wetter; rechts vier große Kacheln. Farbe nach Funktion (Licht amber, Timer orange,
+ * Medien pink, Geräte teal), getönt-flach.
+ *
+ * type: custom:screen-start-card
+ * weather: weather.forecast_home
+ * tiles:
+ *   - { type: light, entities: [light.ceiling_light_kitchen, light.kitchen_counter_light], names: [Decke, Zeile] }
+ *   - { type: timer, next: sensor.kuche_kuche_next_timer, ends: sensor.kuche_kuche_next_timer_ends, navigation_path: "#kochen" }
+ *   - { type: music, entity: media_player.kitchen_music, navigation_path: /kueche-show/musik }
+ *   - { type: appliance, name: Spülmaschine, state: sensor.geschirrspuler_betriebszustand, finish: sensor.geschirrspuler_programm_endzeit,
+ *       progress: sensor.geschirrspuler_programm_fortschritt }
+ */
+const SSC_TINT = (c, p) => `color-mix(in srgb, ${c} ${p}%, var(--card-background-color))`;
+const SSC_COL = {
+  light: "var(--zh-light, var(--amber-color))",
+  timer: "var(--zh-warm, var(--deep-orange-color))",
+  music: "var(--zh-media, var(--pink-color))",
+  appliance: "var(--teal-color, #26a69a)",
+};
+const SSC_WX = {
+  "clear-night": "Klar", cloudy: "Bewölkt", exceptional: "Unwetter", fog: "Nebel", hail: "Hagel", lightning: "Gewitter",
+  "lightning-rainy": "Gewitter", partlycloudy: "Teils bewölkt", pouring: "Starkregen", rainy: "Regen", snowy: "Schnee",
+  "snowy-rainy": "Schneeregen", sunny: "Sonnig", windy: "Windig", "windy-variant": "Windig",
+};
+const SSC_WX_ICON = {
+  "clear-night": "mdi:weather-night", cloudy: "mdi:weather-cloudy", fog: "mdi:weather-fog", hail: "mdi:weather-hail",
+  lightning: "mdi:weather-lightning", "lightning-rainy": "mdi:weather-lightning-rainy", partlycloudy: "mdi:weather-partly-cloudy",
+  pouring: "mdi:weather-pouring", rainy: "mdi:weather-rainy", snowy: "mdi:weather-snowy", "snowy-rainy": "mdi:weather-snowy-rainy",
+  sunny: "mdi:weather-sunny", windy: "mdi:weather-windy", "windy-variant": "mdi:weather-windy-variant",
+};
+const SSC_APPL = { ready: "Bereit", run: "Läuft", running: "Läuft", finished: "Fertig", end: "Fertig", pause: "Pausiert", delayedstart: "Startet später",
+  inactive: "Aus", off: "Aus", power_off: "Aus", aborting: "Bricht ab", error: "Fehler", actionrequired: "Aktion nötig" };
+
+class ScreenStartCard extends HTMLElement {
+  setConfig(config) {
+    this._config = { tiles: [], ...config };
+    if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+  }
+  getCardSize() { return 8; }
+  getGridOptions() { return { columns: 12, rows: "auto" }; }
+  connectedCallback() {
+    clearInterval(this._tick);
+    this._tick = setInterval(() => { this._sig = null; if (this._hass) this.hass = this._hass; }, 15000);
+  }
+  disconnectedCallback() { clearInterval(this._tick); }
+
+  set hass(hass) {
+    const first = !this._hass;
+    this._hass = hass;
+    if (first || Date.now() - (this._fcAt || 0) > 30 * 60 * 1000) this._loadForecast();
+    const ids = [this._config.weather];
+    for (const t of this._config.tiles) ids.push(...(t.entities || []), t.entity, t.next, t.ends, t.state, t.finish, t.progress);
+    const now = new Date();
+    const sig = [now.getHours(), now.getMinutes(), this._fcAt, ...ids.filter(Boolean).map((id) => {
+      const s = hass.states[id];
+      return s ? `${s.state}~${s.attributes.brightness}~${s.attributes.media_title}~${s.attributes.entity_picture}~${s.attributes.temperature}` : "-";
+    })].join("|");
+    if (sig === this._sig) return;
+    this._sig = sig;
+    this._render();
+  }
+
+  async _loadForecast() {
+    const w = this._config.weather;
+    if (!w || !this._hass) return;
+    this._fcAt = Date.now();
+    try {
+      const r = await this._hass.callWS({ type: "call_service", domain: "weather", service: "get_forecasts", return_response: true,
+        service_data: { type: "daily" }, target: { entity_id: w } });
+      this._fc = (r.response && r.response[w] && r.response[w].forecast || [])[0] || null;
+    } catch (e) { this._fc = null; }
+    this._sig = null;
+    this.hass = this._hass;
+  }
+
+  _s(id) { return id && this._hass.states[id]; }
+  _ok(s) { return s && !["unavailable", "unknown", ""].includes(s.state); }
+  _hm(d) { return d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }); }
+
+  _tile(t, i) {
+    const c = SSC_COL[t.type] || "var(--zh-neutral)";
+    const bg = SSC_TINT(c, 22);
+    let top = "", title = "", sub = "", on = true;
+    if (t.type === "light") {
+      const ents = (t.entities || []).map((id, n) => ({ s: this._s(id), name: (t.names || [])[n] }));
+      const lit = ents.filter((e) => e.s && e.s.state === "on");
+      on = lit.length > 0;
+      top = `<ha-icon icon="${on ? "mdi:lightbulb-on" : "mdi:lightbulb-outline"}" style="color:${on ? c : "var(--secondary-text-color)"}"></ha-icon>`;
+      title = t.name || "Licht";
+      sub = on ? lit.map((e) => `${e.name || e.s.attributes.friendly_name}${e.s.attributes.brightness ? ` ${Math.round(e.s.attributes.brightness / 2.55)} %` : ""}`).join(" · ") : "Alles aus";
+    } else if (t.type === "timer") {
+      const ends = this._s(t.ends);
+      const label = this._s(t.next);
+      const end = this._ok(ends) ? new Date(ends.state) : null;
+      on = !!end && end > new Date();
+      if (on) {
+        const left = Math.max(0, Math.round((end - Date.now()) / 1000));
+        top = `<span class="big" style="color:${c}" data-ends="${end.getTime()}">${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}</span>`;
+        title = this._ok(label) ? ZH.esc(label.state) : "Timer";
+        sub = `klingelt um ${this._hm(end)}`;
+      } else {
+        top = `<ha-icon icon="mdi:timer-outline" style="color:var(--secondary-text-color)"></ha-icon>`;
+        title = "Timer";
+        sub = "Tippen zum Stellen";
+      }
+    } else if (t.type === "music") {
+      const s = this._s(t.entity);
+      const a = s ? s.attributes : {};
+      on = !!s && ["playing", "paused"].includes(s.state) && !!a.media_title;
+      const pic = on && a.entity_picture;
+      return `<button class="tile music${on ? "" : " off"}" data-i="${i}" style="background:${on ? bg : "var(--secondary-background-color)"}">
+        <span class="art" style="background:${SSC_TINT(c, 36)}">${pic ? `<img src="${pic}" alt="">` : `<ha-icon icon="mdi:music"></ha-icon>`}</span>
+        <span class="tx"><b>${on ? ZH.esc(a.media_title) : "Musik"}</b><small>${on ? ZH.esc(a.media_artist || "") + (s.state === "paused" ? " · pausiert" : "") : "Favoriten & Radio"}</small></span></button>`;
+    } else if (t.type === "appliance") {
+      const s = this._s(t.state);
+      const fin = this._s(t.finish);
+      const prog = this._s(t.progress);
+      const state = s ? String(s.state).toLowerCase().replace(/[^a-z_]/g, "") : "";
+      const running = ["run", "running", "delayedstart", "pause"].includes(state);
+      on = running || ["finished", "end"].includes(state);
+      top = running && this._ok(prog) ? `<span class="big" style="color:${c}">${Math.round(Number(prog.state))} %</span>`
+        : `<ha-icon icon="${t.icon || "mdi:dishwasher"}" style="color:${on ? c : "var(--secondary-text-color)"}"></ha-icon>`;
+      title = t.name || "Gerät";
+      sub = running && this._ok(fin) ? `fertig um ${this._hm(new Date(fin.state))}` : SSC_APPL[state] || (s ? s.state : "–");
+    }
+    return `<button class="tile${on ? "" : " off"}" data-i="${i}" style="background:${on ? bg : "var(--secondary-background-color)"}">
+      <span class="top">${top}</span><span class="tx"><b>${title}</b><small>${sub}</small></span></button>`;
+  }
+
+  _render() {
+    const c = this._config;
+    const now = new Date();
+    const w = this._s(c.weather);
+    const fc = this._fc;
+    const temp = w && w.attributes.temperature != null ? Math.round(w.attributes.temperature) : null;
+    this.shadowRoot.innerHTML = `
+      <style>
+        ha-card { height: 100%; min-height: 440px; box-sizing: border-box; overflow: hidden; }
+        button { all: unset; cursor: pointer; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+        button:active { transform: scale(.97); }
+        .w { height: 100%; box-sizing: border-box; padding: 22px; display: flex; gap: 22px; }
+        .left { width: 330px; flex: none; display: flex; flex-direction: column; justify-content: space-between; padding: 6px 2px; }
+        .clock { font-size: 104px; font-weight: 800; line-height: 1; letter-spacing: -.04em; }
+        .date { font-size: 20px; color: var(--secondary-text-color); margin-top: 10px; }
+        .wx { display: flex; align-items: center; gap: 14px; }
+        .wx ha-icon { --mdc-icon-size: 48px; color: var(--secondary-text-color); }
+        .wx b { display: block; font-size: 30px; font-weight: 750; }
+        .wx small { font-size: 15px; color: var(--secondary-text-color); }
+        .grid { flex: 1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 14px; }
+        .tile { border-radius: 22px; padding: 18px 20px; display: flex; flex-direction: column; justify-content: space-between; min-width: 0; overflow: hidden; }
+        .tile .top ha-icon { --mdc-icon-size: 34px; }
+        .big { font-size: 44px; font-weight: 800; letter-spacing: -.02em; line-height: 1; font-variant-numeric: tabular-nums; }
+        .tx { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+        .tx b { font-size: 20px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .tx small { font-size: 15px; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .tile.music { flex-direction: row; align-items: center; justify-content: flex-start; gap: 14px; }
+        .art { width: 76px; height: 76px; border-radius: 14px; flex: none; overflow: hidden; display: grid; place-items: center; }
+        .art img { width: 100%; height: 100%; object-fit: cover; }
+        .art ha-icon { --mdc-icon-size: 34px; color: ${SSC_COL.music}; }
+      </style>
+      <ha-card><div class="w">
+        <div class="left">
+          <div><div class="clock">${this._hm(now)}</div>
+            <div class="date">${now.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" })}</div></div>
+          ${w ? `<div class="wx"><ha-icon icon="${SSC_WX_ICON[w.state] || "mdi:weather-cloudy"}"></ha-icon><div>
+            <b>${temp != null ? `${temp} °C` : "–"}</b>
+            <small>${SSC_WX[w.state] || w.state}${fc && fc.temperature != null ? ` · ${Math.round(fc.temperature)}° / ${fc.templow != null ? Math.round(fc.templow) + "°" : "–"}` : ""}${fc && fc.precipitation_probability != null ? ` · Regen ${fc.precipitation_probability} %` : ""}</small></div></div>` : ""}
+        </div>
+        <div class="grid">${c.tiles.slice(0, 4).map((t, i) => this._tile(t, i)).join("")}</div>
+      </div></ha-card>`;
+    this.shadowRoot.querySelectorAll(".tile").forEach((el) => el.addEventListener("click", () => this._tap(c.tiles[Number(el.dataset.i)])));
+    clearInterval(this._cd);
+    const cds = this.shadowRoot.querySelectorAll("[data-ends]");
+    if (cds.length) this._cd = setInterval(() => cds.forEach((el) => {
+      const left = Math.max(0, Math.round((Number(el.dataset.ends) - Date.now()) / 1000));
+      el.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+    }), 1000);
+  }
+
+  _tap(t) {
+    if (!t) return;
+    ZH.haptic(this);
+    if (t.navigation_path) { ZH.navigate(t.navigation_path); return; }
+    if (t.type === "light" && t.entities && t.entities.length) {
+      const anyOn = t.entities.some((id) => this._s(id) && this._s(id).state === "on");
+      this._hass.callService("light", anyOn ? "turn_off" : "turn_on", { entity_id: anyOn ? t.entities : t.entities[0] });
+    } else if (t.type === "music" && t.entity) {
+      this._hass.callService("media_player", "media_play_pause", { entity_id: t.entity });
+    }
+  }
+}
+
+if (!customElements.get("screen-start-card")) {
+  customElements.define("screen-start-card", ScreenStartCard);
+  window.customCards = window.customCards || [];
+  window.customCards.push({ type: "screen-start-card", name: "Screen-Start", description: "Startseite für Wand-Screens: Uhr, Wetter und vier große Kacheln (Licht, Timer, Musik, Gerät)" });
 }
 
 }
