@@ -62,7 +62,7 @@ class MusikCard extends HTMLElement {
 
   /* ---------- Hilfen ---------- */
   _st(id) { return this._hass && this._hass.states[id]; }
-  _playing(id) { const s = this._st(id); return !!s && ["playing", "paused", "buffering"].includes(s.state) && !!s.attributes.media_title; }
+  _playing(id) { const s = this._st(id); return !!s && ["playing", "paused", "buffering", "idle"].includes(s.state) && !!s.attributes.media_title; }
   _name(id) {
     const p = this._config.players.find((x) => x.entity === id);
     if (p && p.name) return p.name;
@@ -186,7 +186,7 @@ class MusikCard extends HTMLElement {
         .tile .lbl { position: relative; width: 100%; padding: 28px 14px 12px; display: flex; flex-direction: column; gap: 2px;
                      background: linear-gradient(transparent, rgba(0,0,0,.72)); color: #fff; }
         .tile b { font-size: 17px; font-weight: 700; line-height: 1.2; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-        .tile small { font-size: 13px; opacity: .8; }
+        .tile small { font-size: 15px; opacity: .85; }
         .tile.on { box-shadow: inset 0 0 0 3px var(--acc); }
         .tile.busy::after { content: ""; position: absolute; inset: 0; background: rgba(0,0,0,.45); }
         .empty { grid-row: 1 / -1; font-size: 15px; color: var(--secondary-text-color); padding: 30px 4px; }
@@ -283,7 +283,7 @@ class MusikCard extends HTMLElement {
     const stLabel = { playing: "Läuft", paused: "Pausiert", buffering: "Lädt", idle: "Bereit", off: "Aus", unavailable: "Nicht erreichbar" }[st] || "Bereit";
 
     const rooms = [{ entity: here, name: c.here_name || this._name(here), icon: c.here_icon || "mdi:map-marker" },
-      ...c.players.filter((x) => x.entity !== here)];
+      ...c.players.filter((x) => x.entity !== here && this._st(x.entity))];
 
     const mode = this._mode(media);
     if (mode !== "cover") {
@@ -435,15 +435,19 @@ class MusikCard extends HTMLElement {
     const strip = r.querySelector(".strip");
     if (strip && this._keepScroll) strip.scrollLeft = this._keepScroll;
     const range = r.querySelector(".vol input");
+    this._lastVol = null;
     if (range) {
       const val = r.querySelector(".vol .val");
       range.addEventListener("pointerdown", () => { this._dragging = true; });
-      range.addEventListener("pointerup", () => setTimeout(() => { this._dragging = false; }, 300));
+      const commit = () => {
+        const v = Number(range.value);
+        if (v === this._lastVol) return;
+        this._lastVol = v;
+        h.callService("media_player", "volume_set", { entity_id: t, volume_level: v / 100 });
+      };
+      range.addEventListener("pointerup", () => { commit(); setTimeout(() => { this._dragging = false; }, 300); });
       range.addEventListener("input", () => { range.style.setProperty("--v", `${range.value}%`); if (val) val.textContent = range.value; });
-      range.addEventListener("change", () => {
-        this._dragging = false;
-        h.callService("media_player", "volume_set", { entity_id: t, volume_level: range.value / 100 });
-      });
+      range.addEventListener("change", () => { this._dragging = false; commit(); });
     }
   }
 
@@ -455,7 +459,7 @@ class MusikCard extends HTMLElement {
     const a = (this._st(t) || { attributes: {} }).attributes;
     ZH.haptic(this);
     switch (el.dataset.act) {
-      case "playpause": call("media_play_pause"); break;
+      case "playpause": call((this._st(t) || {}).state === "idle" ? "media_play" : "media_play_pause"); break;
       case "prev": call("media_previous_track"); break;
       case "next": call("media_next_track"); break;
       case "shuffle": call("shuffle_set", { shuffle: !a.shuffle }); break;
@@ -478,7 +482,7 @@ class MusikCard extends HTMLElement {
         this._sig = null; this._render();
         break;
       case "fetch":
-        h.callService("music_assistant", "transfer_queue", { entity_id: this._config.entity, source_player: el.dataset.from, auto_play: true });
+        if (el.dataset.from !== this._config.entity) h.callService("music_assistant", "transfer_queue", { entity_id: this._config.entity, source_player: el.dataset.from, auto_play: true });
         this._target = this._config.entity;
         this._sig = null; this._render();
         break;

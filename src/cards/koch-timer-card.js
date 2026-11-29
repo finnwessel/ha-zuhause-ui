@@ -84,8 +84,8 @@ class KochTimerCard extends HTMLElement {
   _render() {
     if (!this._hass) return;
     const c = this._config;
-    const ts = (this._timers || []).slice(0, 2);
-    const more = (this._timers || []).length - ts.length;
+    const ts = (this._timers || []).slice(0, 6);
+    const more = (this._timers || []).length > 3 ? (this._timers || []).length - 3 : 0;
     const card = (t, n) => {
       const hot = n === 0;
       const left = this._left(t);
@@ -106,13 +106,17 @@ class KochTimerCard extends HTMLElement {
         button { all: unset; cursor: pointer; box-sizing: border-box; -webkit-tap-highlight-color: transparent; text-align: center; }
         button:active { transform: scale(.96); }
         .w { height: 100%; box-sizing: border-box; padding: 22px; display: flex; flex-direction: column; gap: 14px; }
-        .main { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(${Math.max(1, ts.length)}, minmax(0, 1fr)); gap: 14px; }
+        .main { flex: 1; min-height: 0; display: grid; gap: 14px; ${ts.length > 2
+          ? "grid-auto-flow: column; grid-auto-columns: calc((100% - 28px) / 3); overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none;"
+          : `grid-template-columns: repeat(${Math.max(1, ts.length)}, minmax(0, 1fr));`} }
+        .main::-webkit-scrollbar { display: none; }
+        .t { scroll-snap-align: start; }
         .t { border-radius: 24px; padding: 20px 22px; display: flex; flex-direction: column; background: var(--secondary-background-color, rgba(127,127,127,.14)); min-width: 0; }
         .t.hot { background: ${KTC_TINT(KTC_ACC, 24)}; }
         .hd { display: flex; justify-content: space-between; gap: 10px; font-size: 20px; }
         .hd b { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .hd span { color: var(--secondary-text-color); font-size: 16px; white-space: nowrap; }
-        .num { margin: auto 0; font-size: ${ts.length > 1 ? 104 : 150}px; font-weight: 800; letter-spacing: -.04em; line-height: 1.05; font-variant-numeric: tabular-nums; }
+        .hd span { color: var(--secondary-text-color); font-size: 18px; white-space: nowrap; }
+        .num { margin: auto 0; font-size: ${ts.length > 2 ? 72 : ts.length > 1 ? 104 : 150}px; text-align: center; font-weight: 800; letter-spacing: -.04em; line-height: 1.05; font-variant-numeric: tabular-nums; }
         .t.hot .num { color: var(--acc); }
         .bar { height: 8px; border-radius: 4px; background: rgba(127,127,127,.25); margin-bottom: 16px; overflow: hidden; }
         .bar i { display: block; height: 100%; border-radius: 4px; background: var(--secondary-text-color); transition: width 1s linear; }
@@ -127,13 +131,13 @@ class KochTimerCard extends HTMLElement {
         .pre button { flex: 1; height: 64px; border-radius: 18px; font-size: 20px; font-weight: 700; background: var(--secondary-background-color, rgba(127,127,127,.14)); line-height: 64px; }
         .nav { flex: none !important; width: 64px; display: grid; place-items: center; }
         .nav ha-icon { --mdc-icon-size: 28px; color: var(--secondary-text-color); }
-        .note { font-size: 14px; color: var(--secondary-text-color); }
+        .note { font-size: 16px; color: var(--secondary-text-color); }
       </style>
       <ha-card><div class="w">
         ${this._ringing ? `<div class="ring">${ZH.esc(this._ringing.label || "Timer")} ist fertig<button data-act="stop">Stopp</button></div>`
           : ts.length ? `<div class="main">${ts.map(card).join("")}</div>`
           : `<div class="empty">${this._err ? `<b>Keine Verbindung</b>${this._err}` : this._timers ? `<b>Kein Timer läuft</b>Unten antippen oder sagen: „Okay Nabu, Timer für 10 Minuten“` : "Lädt …"}</div>`}
-        ${more > 0 ? `<div class="note">+ ${more} weitere${more === 1 ? "r" : ""} Timer</div>` : ""}
+        ${more > 0 ? `<div class="note">+ ${more} weitere${more === 1 ? "r" : ""} Timer – nach links wischen</div>` : ""}
         <div class="pre">
           ${c.home_path ? `<button class="nav" data-act="home" aria-label="Start"><ha-icon icon="mdi:home-outline"></ha-icon></button>` : ""}
           ${c.presets.map((p, n) => `<button data-act="start" data-n="${n}">${ZH.esc(p.label)}</button>`).join("")}

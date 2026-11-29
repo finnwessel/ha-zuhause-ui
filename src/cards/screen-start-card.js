@@ -8,6 +8,7 @@
  *   - { type: light, entities: [light.ceiling_light_kitchen, light.kitchen_counter_light], names: [Decke, Zeile] }
  *   - { type: timer, next: sensor.kuche_kuche_next_timer, ends: sensor.kuche_kuche_next_timer_ends, navigation_path: "#kochen" }
  *   - { type: music, entity: media_player.kitchen_music, navigation_path: /kueche-show/musik }
+ *   - { type: link, name: Steuerung, icon: mdi:tune-variant, subtitle: "Licht & Skripte", navigation_path: /kueche-show/kueche }
  *   - { type: appliance, name: Spülmaschine, state: sensor.geschirrspuler_betriebszustand, finish: sensor.geschirrspuler_programm_endzeit,
  *       progress: sensor.geschirrspuler_programm_fortschritt }
  */
@@ -17,6 +18,7 @@ const SSC_COL = {
   timer: "var(--zh-warm, var(--deep-orange-color))",
   music: "var(--zh-media, var(--pink-color))",
   appliance: "var(--teal-color, #26a69a)",
+  link: "var(--teal-color, #26a69a)",
 };
 const SSC_WX = {
   "clear-night": "Klar", cloudy: "Bewölkt", exceptional: "Unwetter", fog: "Nebel", hail: "Hagel", lightning: "Gewitter",
@@ -107,11 +109,15 @@ class ScreenStartCard extends HTMLElement {
     } else if (t.type === "music") {
       const s = this._s(t.entity);
       const a = s ? s.attributes : {};
-      on = !!s && ["playing", "paused"].includes(s.state) && !!a.media_title;
+      on = !!s && ["playing", "paused", "idle"].includes(s.state) && !!a.media_title;
       const pic = on && a.entity_picture;
       return `<button class="tile music${on ? "" : " off"}" data-i="${i}" style="background:${on ? bg : "var(--secondary-background-color)"}">
         <span class="art" style="background:${SSC_TINT(c, 36)}">${pic ? `<img src="${pic}" alt="">` : `<ha-icon icon="mdi:music"></ha-icon>`}</span>
-        <span class="tx"><b>${on ? ZH.esc(a.media_title) : "Musik"}</b><small>${on ? ZH.esc(a.media_artist || "") + (s.state === "paused" ? " · pausiert" : "") : "Favoriten & Radio"}</small></span></button>`;
+        <span class="tx"><b>${on ? ZH.esc(a.media_title) : "Musik"}</b><small>${on ? ZH.esc(a.media_artist || "") + (s.state !== "playing" ? " · pausiert" : "") : "Favoriten & Radio"}</small></span></button>`;
+    } else if (t.type === "link") {
+      top = `<ha-icon icon="${t.icon || "mdi:arrow-right-circle-outline"}" style="color:${c}"></ha-icon>`;
+      title = t.name || "Mehr";
+      sub = t.subtitle || "";
     } else if (t.type === "appliance") {
       const s = this._s(t.state);
       const fin = this._s(t.finish);
@@ -153,7 +159,7 @@ class ScreenStartCard extends HTMLElement {
         .big { font-size: 44px; font-weight: 800; letter-spacing: -.02em; line-height: 1; font-variant-numeric: tabular-nums; }
         .tx { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
         .tx b { font-size: 20px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .tx small { font-size: 15px; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .tx small { font-size: 17px; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .tile.music { flex-direction: row; align-items: center; justify-content: flex-start; gap: 14px; }
         .art { width: 76px; height: 76px; border-radius: 14px; flex: none; overflow: hidden; display: grid; place-items: center; }
         .art img { width: 100%; height: 100%; object-fit: cover; }
@@ -186,7 +192,8 @@ class ScreenStartCard extends HTMLElement {
       const anyOn = t.entities.some((id) => this._s(id) && this._s(id).state === "on");
       this._hass.callService("light", anyOn ? "turn_off" : "turn_on", { entity_id: anyOn ? t.entities : t.entities[0] });
     } else if (t.type === "music" && t.entity) {
-      this._hass.callService("media_player", "media_play_pause", { entity_id: t.entity });
+      const st = this._s(t.entity);
+      this._hass.callService("media_player", st && st.state === "idle" ? "media_play" : "media_play_pause", { entity_id: t.entity });
     }
   }
 }

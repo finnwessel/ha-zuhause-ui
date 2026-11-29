@@ -1,11 +1,11 @@
-/*! Zuhause UI 1.5.0 – eigene Lovelace-Karten & Styleguide-Tokens · MIT */
+/*! Zuhause UI 1.5.1 – eigene Lovelace-Karten & Styleguide-Tokens · MIT */
 /* zuhause-ui – gemeinsamer Baukasten für ein mobiles Home-Assistant-Dashboard
  * Tokens (Styleguide), Hilfsfunktionen, zh-button, zh-tabs, raum-kachel-card,
  * Verlaufsansicht (Bottom-Sheet) und Farbangleich für die Flower Card.
  * Farben nur als Rollen bzw. HA-Farbnamen, nie als Hex-Wert.
  */
 const ZH = (window.ZH = window.ZH || {});
-ZH.version = "1.5.0";
+ZH.version = "1.5.1";
 
 /* ---------- Tokens ----------
  * Fallback-Werte. Ein Theme (themes/zuhause.yaml) setzt dieselben Variablen
@@ -2403,8 +2403,8 @@ class KochTimerCard extends HTMLElement {
   _render() {
     if (!this._hass) return;
     const c = this._config;
-    const ts = (this._timers || []).slice(0, 2);
-    const more = (this._timers || []).length - ts.length;
+    const ts = (this._timers || []).slice(0, 6);
+    const more = (this._timers || []).length > 3 ? (this._timers || []).length - 3 : 0;
     const card = (t, n) => {
       const hot = n === 0;
       const left = this._left(t);
@@ -2425,13 +2425,17 @@ class KochTimerCard extends HTMLElement {
         button { all: unset; cursor: pointer; box-sizing: border-box; -webkit-tap-highlight-color: transparent; text-align: center; }
         button:active { transform: scale(.96); }
         .w { height: 100%; box-sizing: border-box; padding: 22px; display: flex; flex-direction: column; gap: 14px; }
-        .main { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(${Math.max(1, ts.length)}, minmax(0, 1fr)); gap: 14px; }
+        .main { flex: 1; min-height: 0; display: grid; gap: 14px; ${ts.length > 2
+          ? "grid-auto-flow: column; grid-auto-columns: calc((100% - 28px) / 3); overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none;"
+          : `grid-template-columns: repeat(${Math.max(1, ts.length)}, minmax(0, 1fr));`} }
+        .main::-webkit-scrollbar { display: none; }
+        .t { scroll-snap-align: start; }
         .t { border-radius: 24px; padding: 20px 22px; display: flex; flex-direction: column; background: var(--secondary-background-color, rgba(127,127,127,.14)); min-width: 0; }
         .t.hot { background: ${KTC_TINT(KTC_ACC, 24)}; }
         .hd { display: flex; justify-content: space-between; gap: 10px; font-size: 20px; }
         .hd b { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .hd span { color: var(--secondary-text-color); font-size: 16px; white-space: nowrap; }
-        .num { margin: auto 0; font-size: ${ts.length > 1 ? 104 : 150}px; font-weight: 800; letter-spacing: -.04em; line-height: 1.05; font-variant-numeric: tabular-nums; }
+        .hd span { color: var(--secondary-text-color); font-size: 18px; white-space: nowrap; }
+        .num { margin: auto 0; font-size: ${ts.length > 2 ? 72 : ts.length > 1 ? 104 : 150}px; text-align: center; font-weight: 800; letter-spacing: -.04em; line-height: 1.05; font-variant-numeric: tabular-nums; }
         .t.hot .num { color: var(--acc); }
         .bar { height: 8px; border-radius: 4px; background: rgba(127,127,127,.25); margin-bottom: 16px; overflow: hidden; }
         .bar i { display: block; height: 100%; border-radius: 4px; background: var(--secondary-text-color); transition: width 1s linear; }
@@ -2446,13 +2450,13 @@ class KochTimerCard extends HTMLElement {
         .pre button { flex: 1; height: 64px; border-radius: 18px; font-size: 20px; font-weight: 700; background: var(--secondary-background-color, rgba(127,127,127,.14)); line-height: 64px; }
         .nav { flex: none !important; width: 64px; display: grid; place-items: center; }
         .nav ha-icon { --mdc-icon-size: 28px; color: var(--secondary-text-color); }
-        .note { font-size: 14px; color: var(--secondary-text-color); }
+        .note { font-size: 16px; color: var(--secondary-text-color); }
       </style>
       <ha-card><div class="w">
         ${this._ringing ? `<div class="ring">${ZH.esc(this._ringing.label || "Timer")} ist fertig<button data-act="stop">Stopp</button></div>`
           : ts.length ? `<div class="main">${ts.map(card).join("")}</div>`
           : `<div class="empty">${this._err ? `<b>Keine Verbindung</b>${this._err}` : this._timers ? `<b>Kein Timer läuft</b>Unten antippen oder sagen: „Okay Nabu, Timer für 10 Minuten“` : "Lädt …"}</div>`}
-        ${more > 0 ? `<div class="note">+ ${more} weitere${more === 1 ? "r" : ""} Timer</div>` : ""}
+        ${more > 0 ? `<div class="note">+ ${more} weitere${more === 1 ? "r" : ""} Timer – nach links wischen</div>` : ""}
         <div class="pre">
           ${c.home_path ? `<button class="nav" data-act="home" aria-label="Start"><ha-icon icon="mdi:home-outline"></ha-icon></button>` : ""}
           ${c.presets.map((p, n) => `<button data-act="start" data-n="${n}">${ZH.esc(p.label)}</button>`).join("")}
@@ -2564,7 +2568,7 @@ class MusikCard extends HTMLElement {
 
   /* ---------- Hilfen ---------- */
   _st(id) { return this._hass && this._hass.states[id]; }
-  _playing(id) { const s = this._st(id); return !!s && ["playing", "paused", "buffering"].includes(s.state) && !!s.attributes.media_title; }
+  _playing(id) { const s = this._st(id); return !!s && ["playing", "paused", "buffering", "idle"].includes(s.state) && !!s.attributes.media_title; }
   _name(id) {
     const p = this._config.players.find((x) => x.entity === id);
     if (p && p.name) return p.name;
@@ -2688,7 +2692,7 @@ class MusikCard extends HTMLElement {
         .tile .lbl { position: relative; width: 100%; padding: 28px 14px 12px; display: flex; flex-direction: column; gap: 2px;
                      background: linear-gradient(transparent, rgba(0,0,0,.72)); color: #fff; }
         .tile b { font-size: 17px; font-weight: 700; line-height: 1.2; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-        .tile small { font-size: 13px; opacity: .8; }
+        .tile small { font-size: 15px; opacity: .85; }
         .tile.on { box-shadow: inset 0 0 0 3px var(--acc); }
         .tile.busy::after { content: ""; position: absolute; inset: 0; background: rgba(0,0,0,.45); }
         .empty { grid-row: 1 / -1; font-size: 15px; color: var(--secondary-text-color); padding: 30px 4px; }
@@ -2785,7 +2789,7 @@ class MusikCard extends HTMLElement {
     const stLabel = { playing: "Läuft", paused: "Pausiert", buffering: "Lädt", idle: "Bereit", off: "Aus", unavailable: "Nicht erreichbar" }[st] || "Bereit";
 
     const rooms = [{ entity: here, name: c.here_name || this._name(here), icon: c.here_icon || "mdi:map-marker" },
-      ...c.players.filter((x) => x.entity !== here)];
+      ...c.players.filter((x) => x.entity !== here && this._st(x.entity))];
 
     const mode = this._mode(media);
     if (mode !== "cover") {
@@ -2937,15 +2941,19 @@ class MusikCard extends HTMLElement {
     const strip = r.querySelector(".strip");
     if (strip && this._keepScroll) strip.scrollLeft = this._keepScroll;
     const range = r.querySelector(".vol input");
+    this._lastVol = null;
     if (range) {
       const val = r.querySelector(".vol .val");
       range.addEventListener("pointerdown", () => { this._dragging = true; });
-      range.addEventListener("pointerup", () => setTimeout(() => { this._dragging = false; }, 300));
+      const commit = () => {
+        const v = Number(range.value);
+        if (v === this._lastVol) return;
+        this._lastVol = v;
+        h.callService("media_player", "volume_set", { entity_id: t, volume_level: v / 100 });
+      };
+      range.addEventListener("pointerup", () => { commit(); setTimeout(() => { this._dragging = false; }, 300); });
       range.addEventListener("input", () => { range.style.setProperty("--v", `${range.value}%`); if (val) val.textContent = range.value; });
-      range.addEventListener("change", () => {
-        this._dragging = false;
-        h.callService("media_player", "volume_set", { entity_id: t, volume_level: range.value / 100 });
-      });
+      range.addEventListener("change", () => { this._dragging = false; commit(); });
     }
   }
 
@@ -2957,7 +2965,7 @@ class MusikCard extends HTMLElement {
     const a = (this._st(t) || { attributes: {} }).attributes;
     ZH.haptic(this);
     switch (el.dataset.act) {
-      case "playpause": call("media_play_pause"); break;
+      case "playpause": call((this._st(t) || {}).state === "idle" ? "media_play" : "media_play_pause"); break;
       case "prev": call("media_previous_track"); break;
       case "next": call("media_next_track"); break;
       case "shuffle": call("shuffle_set", { shuffle: !a.shuffle }); break;
@@ -2980,7 +2988,7 @@ class MusikCard extends HTMLElement {
         this._sig = null; this._render();
         break;
       case "fetch":
-        h.callService("music_assistant", "transfer_queue", { entity_id: this._config.entity, source_player: el.dataset.from, auto_play: true });
+        if (el.dataset.from !== this._config.entity) h.callService("music_assistant", "transfer_queue", { entity_id: this._config.entity, source_player: el.dataset.from, auto_play: true });
         this._target = this._config.entity;
         this._sig = null; this._render();
         break;
@@ -4111,6 +4119,7 @@ if (!customElements.get("saugplan-card")) {
  *   - { type: light, entities: [light.ceiling_light_kitchen, light.kitchen_counter_light], names: [Decke, Zeile] }
  *   - { type: timer, next: sensor.kuche_kuche_next_timer, ends: sensor.kuche_kuche_next_timer_ends, navigation_path: "#kochen" }
  *   - { type: music, entity: media_player.kitchen_music, navigation_path: /kueche-show/musik }
+ *   - { type: link, name: Steuerung, icon: mdi:tune-variant, subtitle: "Licht & Skripte", navigation_path: /kueche-show/kueche }
  *   - { type: appliance, name: Spülmaschine, state: sensor.geschirrspuler_betriebszustand, finish: sensor.geschirrspuler_programm_endzeit,
  *       progress: sensor.geschirrspuler_programm_fortschritt }
  */
@@ -4120,6 +4129,7 @@ const SSC_COL = {
   timer: "var(--zh-warm, var(--deep-orange-color))",
   music: "var(--zh-media, var(--pink-color))",
   appliance: "var(--teal-color, #26a69a)",
+  link: "var(--teal-color, #26a69a)",
 };
 const SSC_WX = {
   "clear-night": "Klar", cloudy: "Bewölkt", exceptional: "Unwetter", fog: "Nebel", hail: "Hagel", lightning: "Gewitter",
@@ -4210,11 +4220,15 @@ class ScreenStartCard extends HTMLElement {
     } else if (t.type === "music") {
       const s = this._s(t.entity);
       const a = s ? s.attributes : {};
-      on = !!s && ["playing", "paused"].includes(s.state) && !!a.media_title;
+      on = !!s && ["playing", "paused", "idle"].includes(s.state) && !!a.media_title;
       const pic = on && a.entity_picture;
       return `<button class="tile music${on ? "" : " off"}" data-i="${i}" style="background:${on ? bg : "var(--secondary-background-color)"}">
         <span class="art" style="background:${SSC_TINT(c, 36)}">${pic ? `<img src="${pic}" alt="">` : `<ha-icon icon="mdi:music"></ha-icon>`}</span>
-        <span class="tx"><b>${on ? ZH.esc(a.media_title) : "Musik"}</b><small>${on ? ZH.esc(a.media_artist || "") + (s.state === "paused" ? " · pausiert" : "") : "Favoriten & Radio"}</small></span></button>`;
+        <span class="tx"><b>${on ? ZH.esc(a.media_title) : "Musik"}</b><small>${on ? ZH.esc(a.media_artist || "") + (s.state !== "playing" ? " · pausiert" : "") : "Favoriten & Radio"}</small></span></button>`;
+    } else if (t.type === "link") {
+      top = `<ha-icon icon="${t.icon || "mdi:arrow-right-circle-outline"}" style="color:${c}"></ha-icon>`;
+      title = t.name || "Mehr";
+      sub = t.subtitle || "";
     } else if (t.type === "appliance") {
       const s = this._s(t.state);
       const fin = this._s(t.finish);
@@ -4256,7 +4270,7 @@ class ScreenStartCard extends HTMLElement {
         .big { font-size: 44px; font-weight: 800; letter-spacing: -.02em; line-height: 1; font-variant-numeric: tabular-nums; }
         .tx { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
         .tx b { font-size: 20px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .tx small { font-size: 15px; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .tx small { font-size: 17px; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .tile.music { flex-direction: row; align-items: center; justify-content: flex-start; gap: 14px; }
         .art { width: 76px; height: 76px; border-radius: 14px; flex: none; overflow: hidden; display: grid; place-items: center; }
         .art img { width: 100%; height: 100%; object-fit: cover; }
@@ -4289,7 +4303,8 @@ class ScreenStartCard extends HTMLElement {
       const anyOn = t.entities.some((id) => this._s(id) && this._s(id).state === "on");
       this._hass.callService("light", anyOn ? "turn_off" : "turn_on", { entity_id: anyOn ? t.entities : t.entities[0] });
     } else if (t.type === "music" && t.entity) {
-      this._hass.callService("media_player", "media_play_pause", { entity_id: t.entity });
+      const st = this._s(t.entity);
+      this._hass.callService("media_player", st && st.state === "idle" ? "media_play" : "media_play_pause", { entity_id: t.entity });
     }
   }
 }
