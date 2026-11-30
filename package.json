@@ -1,9 +1,11 @@
 {
   "name": "ha-zuhause-ui",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "private": true,
   "type": "module",
   "description": "Eigene Lovelace-Karten und Styleguide-Tokens für das Home-Assistant-Dashboard „Übersicht“",
-  "scripts": { "build": "node scripts/build.mjs" },
+  "scripts": {
+    "build": "node scripts/build.mjs"
+  },
   "license": "MIT"
 }

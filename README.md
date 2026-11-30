@@ -38,7 +38,7 @@ Flächen werden nie mit Verläufen gefüllt, sondern getönt: `color-mix(in srgb
 | `custom:zh-button` | Knopf/Kachel (Varianten `plain`, `tint`, `nav`, `ghost`; Layouts `row`, `vertical`, `image`) |
 | `custom:zh-tabs` | Reiter innerhalb einer Ansicht (Auswahl per `#hash`) |
 | `custom:raum-kachel-card` | Raum-Kachel mit Temperatur/Luftfeuchte – Antippen öffnet die Raumansicht, Halten die Details |
-| `custom:raum-licht-card` | Raumlicht mit Szenen, Lampen und Reglern |
+| `custom:raum-licht-card` | Raumlicht mit Szenen, Lampen und Reglern, Mehrzonen-Lampen und Effekte im Bottom-Sheet |
 | `custom:raum-reinigung-card` | Raum saugen/wischen |
 | `custom:saugplan-card` | Warteschlange (Etappen als Chips) und Plan pro Raum – braucht die Integration [Vacuum Planner](https://github.com/finnwessel/ha-vacuum-planner) |
 | `custom:appliance-status-card` | Status/Fortschritt für Haushaltsgeräte |
@@ -91,6 +91,32 @@ tap_action:
 ```
 
 Oder per JavaScript: `ZH.openHistory(hass, { title, series, active, range })`.
+
+## Licht: Mehrzonen-Lampen und Effekte (`raum-licht-card`)
+
+Ein Mitglied unter `lights:` kann statt einer Entity-ID ein Objekt sein. Hat es `zones` oder meldet die Lampe `effect_list`, bekommt die Zeile einen Feinabstimmungs-Knopf, der einen Bottom-Sheet öffnet.
+
+```yaml
+- entity: light.ambilight_living_room
+  icon: mdi:led-strip-variant
+  title: Ambilight
+  lights:
+    - light.shelf_lamp_living_room            # wie bisher: nur ID
+    - entity: light.govee_living_room_all     # Hauptentität: Ein/Aus, Gesamthelligkeit, Farbe für alle Zonen
+      name: Govee Wandlicht
+      icon: mdi:wall-sconce-flat
+      zones:                                   # einzeln steuerbare Zonen (Reihenfolge = Anzeige von oben nach unten)
+        - { entity: light.govee_living_room_wall_top, name: Oben }
+        - { entity: light.govee_living_room_wall_middle, name: Mitte }
+        - { entity: light.govee_living_room_wall_bottom, name: Unten }
+        - { entity: light.govee_living_room_night_light, name: Nachtlicht }
+    - light.wled_regal                         # Lampe mit effect_list: Knopf erscheint automatisch
+```
+
+- **Zeile:** Zonenfarben als Piktogramm, darunter „Helligkeit · n von m Zonen“ bzw. der aktive Effekt. Der Name öffnet weiter den Standard-Dialog.
+- **Bottom-Sheet:** Zonen antippen (Mehrfachauswahl, nichts gewählt = ganze Lampe), dann Helligkeit, Weißton, Farbton und Sättigung nur für die Auswahl. Effekte als Liste. Wischen nach unten oder Esc schließt.
+- Ohne `zones` und ohne Effekte ändert sich nichts. Auch ein Abschnitt (`sections[]`) kann `zones` haben; dann sitzt der Knopf in der Abschnittszeile.
+- `tune: true` erzwingt den Knopf auch für Lampen ohne Zonen und Effekte.
 
 ## Entwickeln
 
